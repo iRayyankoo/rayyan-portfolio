@@ -1042,6 +1042,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 7. Hero 3D Toy Blister Pack Tilt Interaction
     initHeroToyTilt();
+
+    // 8. Apply Ri88 Command Center sparse KV portfolio overrides (if injected)
+    if (window.__RI88_PORTFOLIO_OVERRIDE__ && typeof window.__applyRi88PortfolioOverride === 'function') {
+        window.__applyRi88PortfolioOverride(window.__RI88_PORTFOLIO_OVERRIDE__);
+    }
 });
 
 // --- Language Function ---
@@ -1086,6 +1091,11 @@ function setLanguage(lang) {
     // Re-apply CMS data for the selected language (marquee, hero, metrics)
     if (window.__portfolioData && typeof window.__applyCmsData === 'function') {
         window.__applyCmsData(window.__portfolioData);
+    }
+
+    // Re-apply Ri88 Command Center sparse KV portfolio overrides for the selected language
+    if (window.__RI88_PORTFOLIO_OVERRIDE__ && typeof window.__applyRi88PortfolioOverride === 'function') {
+        window.__applyRi88PortfolioOverride(window.__RI88_PORTFOLIO_OVERRIDE__);
     }
 }
 
@@ -1298,17 +1308,6 @@ function initScrollSpy() {
         }
     } catch(e) {}
 
-    // 2. Listen for postMessage from admin dashboard iframe
-    window.addEventListener('message', (event) => {
-        if (!event.data) return;
-        if (event.data.type === 'PORTFOLIO_UPDATE' && event.data.data) {
-            window.__portfolioData = event.data.data;
-            applyCmsData(event.data.data);
-        } else if (event.data.type === 'PORTFOLIO_REALTIME') {
-            applyRealtimePatch(event.data);
-        }
-    });
-
     const defaultCompanySubtitles = {
         'ts': { ar: 'مجموعة شركات قابضة', en: 'Corporate Group' },
         'holding': { ar: 'مجموعة شركات قابضة', en: 'Corporate Group' },
@@ -1319,36 +1318,73 @@ function initScrollSpy() {
         'naht': { ar: 'تطوير عقاري وأنظمة ERP', en: 'Real Estate & ERP' }
     };
 
+    const safeCmsText = (v) => (typeof v === 'string' ? v : (typeof v === 'number' ? String(v) : ''));
+    const safeCmsLogoSrc = (raw) => {
+        const s = safeCmsText(raw).trim();
+        if (!s || /[\u0000-\u001f\u007f\\]/.test(s)) return '';
+        if (/^assets\/[a-zA-Z0-9._/-]+$/.test(s) && !s.includes('..')) return s;
+        try {
+            const u = new URL(s);
+            if (u.protocol === 'https:') return u.href;
+        } catch {}
+        return '';
+    };
+    const renderFormattedLeadDom = (el, text) => {
+        const plain = safeCmsText(text).replace(/<\/?em>/gi, '');
+        el.textContent = '';
+        if (!plain) return;
+        const rx = /(ذكاء الأعمال(?:\s*\(BI\))?|الهويات البصرية(?:\s*الراسخة)?|الذكاء الاصطناعي(?:\s*\(AI\))?|Business Intelligence(?:\s*\(BI\))?|authoritative brand identity|AI-driven workflows)/gi;
+        let lastIdx = 0;
+        let m;
+        while ((m = rx.exec(plain)) !== null) {
+            if (m.index > lastIdx) {
+                el.appendChild(document.createTextNode(plain.slice(lastIdx, m.index)));
+            }
+            const em = document.createElement('em');
+            em.textContent = m[0];
+            el.appendChild(em);
+            lastIdx = m.index + m[0].length;
+        }
+        if (lastIdx < plain.length) {
+            el.appendChild(document.createTextNode(plain.slice(lastIdx)));
+        }
+    };
+
     function applyCmsData(data) {
-        if (!data) return;
+        if (!data || typeof data !== 'object') return;
         window.__portfolioData = data;
         window.__applyCmsData = applyCmsData;
         const lang = document.documentElement.getAttribute('lang') || 'ar';
-        
-        // Update Headline
+
+        // Update Headline (safe DOM APIs, zero innerHTML)
         const titleEl = document.querySelector('.hero-title');
         if (titleEl && data.hero?.headline && data.hero?.headlineAccent) {
-            const head = data.hero.headline[lang] || data.hero.headline.ar;
-            const acc = data.hero.headlineAccent[lang] || data.hero.headlineAccent.ar;
-            titleEl.innerHTML = `${head} <span class="accent-span">${acc}</span>`;
+            const head = safeCmsText(data.hero.headline[lang] || data.hero.headline.ar);
+            const acc = safeCmsText(data.hero.headlineAccent[lang] || data.hero.headlineAccent.ar);
+            titleEl.textContent = '';
+            titleEl.appendChild(document.createTextNode(head + ' '));
+            const accSpan = document.createElement('span');
+            accSpan.className = 'accent-span';
+            accSpan.textContent = acc;
+            titleEl.appendChild(accSpan);
         }
 
-        // Update Lead with accents
+        // Update Lead with accents (safe DOM APIs, zero innerHTML)
         const descEl = document.querySelector('.hero-desc');
         if (descEl && data.hero?.lead) {
-            const rawLead = data.hero.lead[lang] || data.hero.lead.ar;
-            descEl.innerHTML = formatHeroLead(rawLead);
+            const rawLead = safeCmsText(data.hero.lead[lang] || data.hero.lead.ar);
+            renderFormattedLeadDom(descEl, rawLead);
         }
 
         // Update Status
         const statusEl = document.querySelector('.status-pill [data-i18n="hero_status"]');
         if (statusEl && data.profile?.status?.text) {
-            statusEl.textContent = data.profile.status.text[lang] || data.profile.status.text.ar;
+            statusEl.textContent = safeCmsText(data.profile.status.text[lang] || data.profile.status.text.ar);
         }
 
         // Update Video Scale
         const videoEl = document.querySelector('.hero-scene-video');
-        if (videoEl && data.hero?.visual?.scale) {
+        if (videoEl && typeof data.hero?.visual?.scale === 'number' && Number.isFinite(data.hero.visual.scale)) {
             videoEl.style.transform = `scale(${data.hero.visual.scale})`;
         }
 
@@ -1357,59 +1393,82 @@ function initScrollSpy() {
             setTheme(data.meta.theme.defaultTheme, false);
         }
 
-        // Update Marquee Track
+        // Update Marquee Track (safe DOM APIs, zero innerHTML)
         if (data.marquee && Array.isArray(data.marquee)) {
             const track = document.querySelector('.marquee-track');
             if (track) {
-                const buildGroup = (hidden = false) => `
-                    <div class="marquee-group"${hidden ? ' aria-hidden="true"' : ''}>
-                        ${data.marquee.map(m => {
-                            let logoSrc = m.logo;
-                            if (logoSrc && logoSrc.includes('Amazon_logo')) {
-                                logoSrc = 'assets/logos/amazon-white.svg';
-                            } else if (logoSrc && (logoSrc.includes('Riyadh-airports') || logoSrc.includes('riyadh-airports'))) {
-                                logoSrc = 'assets/logos/riyadh-airports-white.png';
+                const buildGroupEl = (hidden = false) => {
+                    const grp = document.createElement('div');
+                    grp.className = 'marquee-group';
+                    if (hidden) grp.setAttribute('aria-hidden', 'true');
+                    for (const m of data.marquee) {
+                        if (!m || typeof m !== 'object') continue;
+                        const name = safeCmsText(m.name);
+                        let logoRaw = safeCmsText(m.logo);
+                        if (logoRaw && logoRaw.includes('Amazon_logo')) {
+                            logoRaw = 'assets/logos/amazon-white.svg';
+                        } else if (logoRaw && (logoRaw.includes('Riyadh-airports') || logoRaw.includes('riyadh-airports'))) {
+                            logoRaw = 'assets/logos/riyadh-airports-white.png';
+                        }
+                        const logoSrc = safeCmsLogoSrc(logoRaw);
+                        const nameLower = name.toLowerCase();
+                        const logoClass = nameLower.includes('amazon') ? ' amazon-logo'
+                            : nameLower.includes('riyadh') ? ' rac-logo'
+                            : nameLower.includes('wahag') ? ' wahag-logo'
+                            : nameLower.includes('naht') ? ' naht-logo'
+                            : nameLower.includes('holding') ? ' ts-logo' : '';
+
+                        let subAr = '';
+                        let subEn = '';
+                        if (m.subtitle && typeof m.subtitle === 'object') {
+                            subAr = safeCmsText(m.subtitle.ar);
+                            subEn = safeCmsText(m.subtitle.en);
+                        } else if (typeof m.subtitle === 'string') {
+                            subAr = m.subtitle;
+                        }
+
+                        const key = (safeCmsText(m.id) || name).toLowerCase();
+                        for (const [k, v] of Object.entries(defaultCompanySubtitles)) {
+                            if (key.includes(k)) {
+                                if (!subAr) subAr = v.ar;
+                                if (!subEn) subEn = v.en;
+                                break;
                             }
-                            const logoClass = m.name?.toLowerCase().includes('amazon') ? ' amazon-logo'
-                                : m.name?.toLowerCase().includes('riyadh') ? ' rac-logo'
-                                : m.name?.toLowerCase().includes('wahag') ? ' wahag-logo'
-                                : m.name?.toLowerCase().includes('naht') ? ' naht-logo'
-                                : m.name?.toLowerCase().includes('holding') ? ' ts-logo' : '';
+                        }
 
-                            let subAr = '';
-                            let subEn = '';
-                            if (m.subtitle && typeof m.subtitle === 'object') {
-                                subAr = m.subtitle.ar || '';
-                                subEn = m.subtitle.en || '';
-                            } else if (typeof m.subtitle === 'string') {
-                                subAr = m.subtitle;
-                            }
-
-                            const key = (m.id || m.name || '').toLowerCase();
-                            for (const [k, v] of Object.entries(defaultCompanySubtitles)) {
-                                if (key.includes(k)) {
-                                    if (!subAr) subAr = v.ar;
-                                    if (!subEn) subEn = v.en;
-                                    break;
-                                }
-                            }
-
-                            const activeSub = lang === 'en' ? (subEn || subAr) : (subAr || subEn);
-
-                            return `
-                            <div class="marquee-item">
-                                <span class="marquee-logo-badge logo-badge-img">
-                                     <img src="${logoSrc}" alt="${m.name}" class="marquee-logo-img${logoClass}">
-                                </span>
-                                <div class="marquee-brand-text">
-                                    <span class="marquee-brand-name">${m.name}</span>
-                                    <span class="marquee-brand-tag" data-ar="${subAr}" data-en="${subEn}">${activeSub}</span>
-                                </div>
-                            </div>
-                        `;}).join('')}
-                    </div>
-                `;
-                track.innerHTML = buildGroup(false) + buildGroup(true);
+                        const activeSub = lang === 'en' ? (subEn || subAr) : (subAr || subEn);
+                        const itemDiv = document.createElement('div');
+                        itemDiv.className = 'marquee-item';
+                        const badgeSpan = document.createElement('span');
+                        badgeSpan.className = 'marquee-logo-badge logo-badge-img';
+                        if (logoSrc) {
+                            const img = document.createElement('img');
+                            img.setAttribute('src', logoSrc);
+                            img.setAttribute('alt', name);
+                            img.className = 'marquee-logo-img' + logoClass;
+                            badgeSpan.appendChild(img);
+                        }
+                        const textDiv = document.createElement('div');
+                        textDiv.className = 'marquee-brand-text';
+                        const nameSpan = document.createElement('span');
+                        nameSpan.className = 'marquee-brand-name';
+                        nameSpan.textContent = name;
+                        const tagSpan = document.createElement('span');
+                        tagSpan.className = 'marquee-brand-tag';
+                        tagSpan.setAttribute('data-ar', subAr);
+                        tagSpan.setAttribute('data-en', subEn);
+                        tagSpan.textContent = activeSub;
+                        textDiv.appendChild(nameSpan);
+                        textDiv.appendChild(tagSpan);
+                        itemDiv.appendChild(badgeSpan);
+                        itemDiv.appendChild(textDiv);
+                        grp.appendChild(itemDiv);
+                    }
+                    return grp;
+                };
+                track.textContent = '';
+                track.appendChild(buildGroupEl(false));
+                track.appendChild(buildGroupEl(true));
             }
         }
 
@@ -1417,40 +1476,523 @@ function initScrollSpy() {
         if (data.metrics && Array.isArray(data.metrics)) {
             const metricCards = document.querySelectorAll('.impact-grid .impact-card');
             data.metrics.forEach((m, idx) => {
-                if (metricCards[idx]) {
+                if (m && typeof m === 'object' && metricCards[idx]) {
                     const numEl = metricCards[idx].querySelector('.impact-num');
                     const labelEl = metricCards[idx].querySelector('.impact-desc');
-                    if (numEl) numEl.textContent = m.value;
-                    if (labelEl) labelEl.textContent = m.label?.[lang] || m.label?.ar || '';
+                    if (numEl) numEl.textContent = safeCmsText(m.value);
+                    if (labelEl) labelEl.textContent = safeCmsText(m.label?.[lang] || m.label?.ar);
                 }
             });
         }
-    }
 
-    function applyRealtimePatch(patch) {
-        const lang = document.documentElement.getAttribute('lang') || 'ar';
-        if (patch.type === 'scale') {
-            const videoEl = document.querySelector('.hero-scene-video');
-            if (videoEl) videoEl.style.transform = `scale(${patch.scale})`;
-        } else if (patch.type === 'headlineAr' && lang === 'ar') {
-            const titleEl = document.querySelector('.hero-title');
-            const acc = titleEl?.querySelector('.accent-span')?.outerHTML || '';
-            if (titleEl) titleEl.innerHTML = `${patch.value} ${acc}`;
-        } else if (patch.type === 'headlineAccentAr' && lang === 'ar') {
-            const spanEl = document.querySelector('.hero-title .accent-span');
-            if (spanEl) spanEl.textContent = patch.value;
-        } else if (patch.type === 'leadAr' && lang === 'ar') {
-            const descEl = document.querySelector('.hero-desc');
-            if (descEl) descEl.innerHTML = formatHeroLead(patch.value);
-        } else if (patch.type === 'leadEn' && lang === 'en') {
-            const descEl = document.querySelector('.hero-desc');
-            if (descEl) descEl.innerHTML = formatHeroLead(patch.value);
-        } else if (patch.type === 'statusAr' && lang === 'ar') {
-            const statusEl = document.querySelector('.status-pill [data-i18n="hero_status"]');
-            if (statusEl) statusEl.textContent = patch.value;
-        } else if (patch.type === 'theme') {
-            document.documentElement.setAttribute('data-theme', patch.value);
+        if (window.__RI88_PORTFOLIO_OVERRIDE__ && typeof window.__applyRi88PortfolioOverride === 'function') {
+            window.__applyRi88PortfolioOverride(window.__RI88_PORTFOLIO_OVERRIDE__);
         }
     }
 })();
+
+// --- Ri88 Command Center Sparse KV Portfolio Override Hydration ---
+function applyRi88PortfolioOverride(override) {
+    if (!override || typeof override !== 'object') return;
+    const lang = (document.documentElement.lang || document.documentElement.getAttribute('lang') || 'ar').toLowerCase() === 'en' ? 'en' : 'ar';
+
+    const nonEmpty = (v) => (typeof v === 'string' && v.trim().length > 0 ? v.trim() : null);
+    const safeHttpsUrl = (raw) => {
+        const s = nonEmpty(raw);
+        if (!s || /[\u0000-\u001f\u007f\\]/.test(s)) return null;
+        try {
+            const u = new URL(s);
+            return u.protocol === 'https:' ? u.href : null;
+        } catch {
+            return null;
+        }
+    };
+    const safeImageSrc = (raw) => {
+        const s = nonEmpty(raw);
+        if (!s || /[\u0000-\u001f\u007f\\]/.test(s)) return null;
+        const abs = safeHttpsUrl(s);
+        if (abs) return abs;
+        if (/^assets\/[a-zA-Z0-9._/-]+$/.test(s) && !s.includes('..')) return s;
+        return null;
+    };
+    const safeEmail = (raw) => {
+        const s = nonEmpty(raw);
+        if (!s || s.length > 254) return null;
+        return /^[^\s@<>'"]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(s) ? s : null;
+    };
+    const safeWhatsapp = (raw) => {
+        const s = nonEmpty(raw);
+        if (!s) return null;
+        const abs = safeHttpsUrl(s);
+        if (abs) {
+            try {
+                const u = new URL(abs);
+                if (u.hostname === 'wa.me' || u.hostname === 'api.whatsapp.com') return u.href;
+            } catch {}
+            return null;
+        }
+        if (!/^\+?[\d\s().-]+$/.test(s)) return null;
+        const digits = s.replace(/\D+/g, '');
+        if (digits.length >= 7 && digits.length <= 15) return `https://wa.me/${digits}`;
+        return null;
+    };
+
+    // 1. Availability (.status-pill + .pulsing-dot)
+    const avail = override.availability && typeof override.availability === 'object' ? override.availability : null;
+    if (avail) {
+        const pill = document.querySelector('.status-pill');
+        const statusTextEl = document.querySelector('.status-pill [data-i18n="hero_status"]');
+        if (pill && avail.active === false) {
+            pill.setAttribute('data-ri88-available', 'false');
+            if (!document.getElementById('ri88-avail-style') && document.head) {
+                const st = document.createElement('style');
+                st.id = 'ri88-avail-style';
+                st.textContent =
+                    '.status-pill[data-ri88-available="false"]{opacity:.78}' +
+                    '.status-pill[data-ri88-available="false"] .pulsing-dot::before{animation:none;opacity:0}' +
+                    '.status-pill[data-ri88-available="false"] .pulsing-dot::after{background-color:#71717a}';
+                document.head.appendChild(st);
+            }
+            if (statusTextEl) {
+                const custom = lang === 'en' ? nonEmpty(avail.textEn) : nonEmpty(avail.textAr);
+                statusTextEl.textContent = custom || (lang === 'en' ? 'Currently unavailable' : 'غير متاح حالياً');
+            }
+        } else if (pill && avail.active === true) {
+            pill.setAttribute('data-ri88-available', 'true');
+            if (statusTextEl) {
+                const custom = lang === 'en' ? nonEmpty(avail.textEn) : nonEmpty(avail.textAr);
+                if (custom) statusTextEl.textContent = custom;
+            }
+        } else if (statusTextEl) {
+            const custom = lang === 'en' ? nonEmpty(avail.textEn) : nonEmpty(avail.textAr);
+            if (custom) statusTextEl.textContent = custom;
+        }
+    }
+
+    // 2. Bio (.hero-title, .hero-desc[data-i18n="hero_lead"], .about-story)
+    const bio = override.bio && typeof override.bio === 'object' ? override.bio : null;
+    if (bio) {
+        const titleEl = document.querySelector('.hero-title');
+        if (titleEl && lang === 'ar') {
+            const headOvr = nonEmpty(bio.headlineAr);
+            const accOvr = nonEmpty(bio.headlineAccentAr);
+            if (headOvr || accOvr) {
+                const curAccEl = titleEl.querySelector('.accent-span');
+                const curAccText = curAccEl ? (curAccEl.textContent || '').trim() : '';
+                let curHeadText = '';
+                if (curAccEl) {
+                    const full = (titleEl.textContent || '').trim();
+                    curHeadText = curAccText && full.endsWith(curAccText)
+                        ? full.slice(0, full.length - curAccText.length).trim()
+                        : full;
+                } else {
+                    curHeadText = (titleEl.textContent || '').trim();
+                }
+                const nextHead = headOvr || curHeadText;
+                const nextAcc = accOvr || curAccText;
+                titleEl.textContent = '';
+                if (nextHead) titleEl.appendChild(document.createTextNode(nextAcc ? `${nextHead} ` : nextHead));
+                if (nextAcc) {
+                    const span = document.createElement('span');
+                    span.className = 'accent-span';
+                    span.textContent = nextAcc;
+                    titleEl.appendChild(span);
+                }
+            }
+        }
+
+        const leadEl = document.querySelector('.hero-desc[data-i18n="hero_lead"]');
+        if (leadEl) {
+            const leadOvr = lang === 'en' ? nonEmpty(bio.leadEn) : nonEmpty(bio.leadAr);
+            if (leadOvr) leadEl.textContent = leadOvr;
+        }
+
+        const p1 = document.querySelector('.about-story [data-i18n="about_p1"]');
+        const p2 = document.querySelector('.about-story [data-i18n="about_p2"]');
+        if (p1 || p2) {
+            const aboutOvr = lang === 'en' ? nonEmpty(bio.aboutEn) : nonEmpty(bio.aboutAr);
+            if (aboutOvr) {
+                const parts = aboutOvr.split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
+                if (p1 && parts[0]) {
+                    p1.textContent = parts[0];
+                    p1.hidden = false;
+                }
+                if (p2) {
+                    if (parts.length > 1) {
+                        p2.textContent = parts.slice(1).join('\n\n');
+                        p2.hidden = false;
+                    } else {
+                        p2.hidden = true;
+                    }
+                }
+            } else {
+                if (p1) p1.hidden = false;
+                if (p2) p2.hidden = false;
+            }
+        }
+    }
+
+    // 3. Social / Contact links (strictly scoped to .cta-btn-wrap and footer.site-footer .footer-links)
+    const social = override.social && typeof override.social === 'object' ? override.social : null;
+    if (social) {
+        const scopes = document.querySelectorAll('.cta-btn-wrap, footer.site-footer .footer-links');
+        const email = safeEmail(social.email);
+        const whatsapp = safeWhatsapp(social.whatsapp);
+        const linkedin = safeHttpsUrl(social.linkedin);
+        const github = safeHttpsUrl(social.github);
+        const xUrl = safeHttpsUrl(social.x);
+
+        scopes.forEach((scope) => {
+            if (email) {
+                scope.querySelectorAll('a[href^="mailto:"]').forEach((a) => {
+                    a.setAttribute('href', `mailto:${email}`);
+                    if (!a.querySelector('[data-i18n]') && (a.textContent || '').includes('@')) {
+                        a.textContent = email;
+                    }
+                });
+            }
+            if (whatsapp) {
+                scope.querySelectorAll('a[href*="wa.me"], a[href*="whatsapp.com"]').forEach((a) => {
+                    a.setAttribute('href', whatsapp);
+                });
+            }
+            if (linkedin) {
+                scope.querySelectorAll('a[href*="linkedin.com"]').forEach((a) => {
+                    a.setAttribute('href', linkedin);
+                });
+            }
+            if (github) {
+                scope.querySelectorAll('a[href*="github.com"]').forEach((a) => {
+                    a.setAttribute('href', github);
+                });
+            }
+            if (xUrl) {
+                const existingX = scope.querySelectorAll('a[data-ri88-social="x"], a[href*="x.com"], a[href*="twitter.com"]');
+                if (existingX.length > 0) {
+                    existingX.forEach((a) => a.setAttribute('href', xUrl));
+                } else {
+                    const socialGroup = scope.classList.contains('cta-btn-wrap')
+                        ? scope.querySelector('.cta-social-group')
+                        : null;
+                    if (socialGroup) {
+                        const a = document.createElement('a');
+                        a.setAttribute('data-ri88-social', 'x');
+                        a.setAttribute('href', xUrl);
+                        a.setAttribute('target', '_blank');
+                        a.setAttribute('rel', 'noopener noreferrer');
+                        a.className = 'btn-icon-accent';
+                        a.setAttribute('aria-label', 'X');
+                        a.setAttribute('title', 'X Profile');
+                        a.textContent = '𝕏';
+                        socialGroup.appendChild(a);
+                    } else if (scope.classList.contains('footer-links')) {
+                        const a = document.createElement('a');
+                        a.setAttribute('data-ri88-social', 'x');
+                        a.setAttribute('href', xUrl);
+                        a.setAttribute('target', '_blank');
+                        a.setAttribute('rel', 'noopener noreferrer');
+                        a.textContent = 'X';
+                        scope.appendChild(a);
+                    }
+                }
+            }
+        });
+    }
+
+    // 4. Projects (hidden, order, custom) across BOTH .projects-grid (index.html) and .projects-archive-list (projects.html)
+    const proj = override.projects && typeof override.projects === 'object' ? override.projects : null;
+    if (proj) {
+        const safeStr = (v) => (typeof v === 'string' ? v : (typeof v === 'number' || typeof v === 'boolean' ? String(v) : ''));
+        const hiddenSet = new Set(
+            (Array.isArray(proj.hidden) ? proj.hidden : [])
+                .map((s) => safeStr(s).trim().toLowerCase())
+                .filter(Boolean)
+        );
+        const orderList = (Array.isArray(proj.order) ? proj.order : [])
+            .map((s) => safeStr(s).trim().toLowerCase())
+            .filter(Boolean);
+        const customList = Array.isArray(proj.custom) ? proj.custom : [];
+
+        const slugFromGridCard = (el) => {
+            const ds = el.getAttribute('data-project-slug');
+            if (ds) return ds.toLowerCase();
+            const href = el.getAttribute('href') || '';
+            const m = href.match(/projects\/([^/.]+)\.html/i);
+            return m ? m[1].toLowerCase() : '';
+        };
+
+        const slugFromArchiveRow = (el) => {
+            const ds = el.getAttribute('data-project-slug');
+            if (ds) return ds.toLowerCase();
+            const id = el.getAttribute('id') || '';
+            return id.startsWith('project-') ? id.slice(8).toLowerCase() : id.toLowerCase();
+        };
+
+        const buildCustomGridCard = (item, idx) => {
+            if (!item || typeof item !== 'object') return null;
+            const title = lang === 'en' ? (nonEmpty(item.titleEn) || nonEmpty(item.titleAr)) : (nonEmpty(item.titleAr) || nonEmpty(item.titleEn));
+            if (!title) return null;
+            const slug = (nonEmpty(item.id || item.slug) || '').toLowerCase().replace(/[^a-z0-9_-]/g, '') || `custom-${idx + 1}`;
+            const url = safeHttpsUrl(item.url || item.liveUrl);
+            const imgSrc = safeImageSrc(item.image);
+            const tagline = lang === 'en'
+                ? (nonEmpty(item.taglineEn) || nonEmpty(item.taglineAr) || nonEmpty(item.descriptionEn) || nonEmpty(item.descriptionAr) || '')
+                : (nonEmpty(item.taglineAr) || nonEmpty(item.taglineEn) || nonEmpty(item.descriptionAr) || nonEmpty(item.descriptionEn) || '');
+            const year = nonEmpty(safeStr(item.year)) || String(new Date().getFullYear());
+            const status = lang === 'en'
+                ? (nonEmpty(item.statusEn) || nonEmpty(item.statusAr) || 'Featured project')
+                : (nonEmpty(item.statusAr) || nonEmpty(item.statusEn) || 'مشروع مميز');
+
+            const card = document.createElement('a');
+            card.className = 'project-card';
+            card.setAttribute('data-ri88-custom-project', '1');
+            card.setAttribute('data-project-slug', slug);
+            if (url) {
+                card.setAttribute('href', url);
+                card.setAttribute('target', '_blank');
+                card.setAttribute('rel', 'noopener noreferrer');
+            } else {
+                card.setAttribute('href', '#work');
+            }
+
+            const mockup = document.createElement('div');
+            mockup.className = 'window-mockup';
+            const bar = document.createElement('div');
+            bar.className = 'window-bar';
+            const dots = document.createElement('div');
+            dots.className = 'window-dots';
+            for (let d = 0; d < 3; d++) dots.appendChild(document.createElement('span'));
+            const urlSpan = document.createElement('span');
+            urlSpan.className = 'window-url';
+            urlSpan.textContent = url ? url.replace(/^https?:\/\//i, '').slice(0, 48) : slug;
+            bar.appendChild(dots);
+            bar.appendChild(urlSpan);
+            mockup.appendChild(bar);
+
+            const preview = document.createElement('div');
+            preview.className = 'window-preview';
+            if (imgSrc) {
+                const img = document.createElement('img');
+                img.setAttribute('src', imgSrc);
+                img.setAttribute('alt', title);
+                img.setAttribute('loading', 'lazy');
+                preview.appendChild(img);
+            }
+            mockup.appendChild(preview);
+            card.appendChild(mockup);
+
+            const content = document.createElement('div');
+            content.className = 'card-content';
+            const titleRow = document.createElement('div');
+            titleRow.className = 'card-title-row';
+            const h3 = document.createElement('h3');
+            h3.className = 'card-title';
+            h3.textContent = title;
+            const yearEl = document.createElement('span');
+            yearEl.className = 'card-year';
+            yearEl.textContent = year;
+            titleRow.appendChild(h3);
+            titleRow.appendChild(yearEl);
+            content.appendChild(titleRow);
+
+            if (tagline) {
+                const p = document.createElement('p');
+                p.className = 'card-tagline';
+                p.textContent = tagline;
+                content.appendChild(p);
+            }
+
+            const stDiv = document.createElement('div');
+            stDiv.className = 'card-status';
+            const ping = document.createElement('span');
+            ping.className = 'mini-ping';
+            const stText = document.createElement('span');
+            stText.textContent = status;
+            stDiv.appendChild(ping);
+            stDiv.appendChild(stText);
+            content.appendChild(stDiv);
+
+            card.appendChild(content);
+            return card;
+        };
+
+        const buildCustomArchiveRow = (item, idx) => {
+            if (!item || typeof item !== 'object') return null;
+            const title = lang === 'en' ? (nonEmpty(item.titleEn) || nonEmpty(item.titleAr)) : (nonEmpty(item.titleAr) || nonEmpty(item.titleEn));
+            if (!title) return null;
+            const slug = (nonEmpty(item.id || item.slug) || '').toLowerCase().replace(/[^a-z0-9_-]/g, '') || `custom-${idx + 1}`;
+            const url = safeHttpsUrl(item.url || item.liveUrl);
+            const imgSrc = safeImageSrc(item.image);
+            const tagline = lang === 'en'
+                ? (nonEmpty(item.taglineEn) || nonEmpty(item.taglineAr) || '')
+                : (nonEmpty(item.taglineAr) || nonEmpty(item.taglineEn) || '');
+            const desc = lang === 'en'
+                ? (nonEmpty(item.descriptionEn) || nonEmpty(item.descriptionAr) || tagline)
+                : (nonEmpty(item.descriptionAr) || nonEmpty(item.descriptionEn) || tagline);
+            const year = nonEmpty(safeStr(item.year)) || String(new Date().getFullYear());
+            const status = lang === 'en'
+                ? (nonEmpty(item.statusEn) || nonEmpty(item.statusAr) || 'Featured project')
+                : (nonEmpty(item.statusAr) || nonEmpty(item.statusEn) || 'مشروع مميز');
+
+            const article = document.createElement('article');
+            article.className = 'project-archive-item';
+            article.id = `project-${slug}`;
+            article.setAttribute('data-ri88-custom-project', '1');
+            article.setAttribute('data-project-slug', slug);
+
+            const wrap = document.createElement('div');
+            wrap.className = 'window-mockup-wrapper';
+            const glow = document.createElement('div');
+            glow.className = 'window-glow';
+            glow.setAttribute('aria-hidden', 'true');
+            wrap.appendChild(glow);
+
+            const mockup = document.createElement('a');
+            mockup.className = 'window-mockup';
+            if (url) {
+                mockup.setAttribute('href', url);
+                mockup.setAttribute('target', '_blank');
+                mockup.setAttribute('rel', 'noopener noreferrer');
+            } else {
+                mockup.setAttribute('href', `#project-${slug}`);
+            }
+            const bar = document.createElement('div');
+            bar.className = 'window-bar';
+            const dots = document.createElement('div');
+            dots.className = 'window-dots';
+            for (let d = 0; d < 3; d++) dots.appendChild(document.createElement('span'));
+            const urlSpan = document.createElement('span');
+            urlSpan.className = 'window-url';
+            urlSpan.textContent = url ? url.replace(/^https?:\/\//i, '').slice(0, 48) : slug;
+            bar.appendChild(dots);
+            bar.appendChild(urlSpan);
+            mockup.appendChild(bar);
+
+            const preview = document.createElement('div');
+            preview.className = 'window-preview';
+            if (imgSrc) {
+                const img = document.createElement('img');
+                img.setAttribute('src', imgSrc);
+                img.setAttribute('alt', title);
+                img.setAttribute('loading', 'lazy');
+                preview.appendChild(img);
+            }
+            mockup.appendChild(preview);
+            wrap.appendChild(mockup);
+            article.appendChild(wrap);
+
+            const col = document.createElement('div');
+            col.className = 'project-story-col';
+            const meta = document.createElement('div');
+            meta.className = 'project-row-meta';
+            const num = document.createElement('span');
+            num.className = 'project-num';
+            num.textContent = String(idx + 1).padStart(2, '0');
+            const yr = document.createElement('span');
+            yr.className = 'project-year';
+            yr.textContent = year;
+            const line = document.createElement('span');
+            line.className = 'project-meta-line';
+            line.setAttribute('aria-hidden', 'true');
+            const st = document.createElement('span');
+            st.className = 'project-status';
+            st.textContent = status;
+            meta.appendChild(num);
+            meta.appendChild(yr);
+            meta.appendChild(line);
+            meta.appendChild(st);
+            col.appendChild(meta);
+
+            const h2 = document.createElement('h2');
+            h2.className = 'project-row-title font-display';
+            const titleLink = document.createElement('a');
+            titleLink.textContent = title;
+            if (url) {
+                titleLink.setAttribute('href', url);
+                titleLink.setAttribute('target', '_blank');
+                titleLink.setAttribute('rel', 'noopener noreferrer');
+            } else {
+                titleLink.setAttribute('href', `#project-${slug}`);
+            }
+            h2.appendChild(titleLink);
+            col.appendChild(h2);
+
+            if (tagline) {
+                const tg = document.createElement('p');
+                tg.className = 'project-row-tagline font-mono';
+                tg.textContent = tagline;
+                col.appendChild(tg);
+            }
+            if (desc) {
+                const dp = document.createElement('p');
+                dp.className = 'project-row-desc';
+                dp.textContent = desc;
+                col.appendChild(dp);
+            }
+            if (url) {
+                const linksRow = document.createElement('div');
+                linksRow.className = 'project-links-row';
+                const ext = document.createElement('a');
+                ext.className = 'project-link-ext';
+                ext.setAttribute('href', url);
+                ext.setAttribute('target', '_blank');
+                ext.setAttribute('rel', 'noopener noreferrer');
+                ext.textContent = lang === 'en' ? 'Visit project' : 'زيارة المشروع';
+                linksRow.appendChild(ext);
+                col.appendChild(linksRow);
+            }
+
+            article.appendChild(col);
+            return article;
+        };
+
+        const applyHiddenAndOrder = (container, itemClass, slugGetter) => {
+            const items = Array.from(container.children).filter(
+                (el) => el.classList && el.classList.contains(itemClass)
+            );
+            items.forEach((el) => {
+                const slug = slugGetter(el);
+                const isHidden = Boolean(slug && hiddenSet.has(slug));
+                el.hidden = isHidden;
+                el.style.display = isHidden ? 'none' : '';
+            });
+            if (orderList.length > 0 && items.length > 1) {
+                const indexed = items.map((el, i) => ({
+                    el,
+                    i,
+                    rank: (() => {
+                        const slug = slugGetter(el);
+                        const pos = slug ? orderList.indexOf(slug) : -1;
+                        return pos === -1 ? orderList.length + i : pos;
+                    })(),
+                }));
+                indexed.sort((a, b) => a.rank - b.rank || a.i - b.i);
+                indexed.forEach(({ el }) => container.appendChild(el));
+            }
+        };
+
+        const grid = document.querySelector('.projects-grid');
+        if (grid) {
+            grid.querySelectorAll('[data-ri88-custom-project]').forEach((el) => el.remove());
+            customList.forEach((item, idx) => {
+                const card = buildCustomGridCard(item, idx);
+                if (card) grid.appendChild(card);
+            });
+            applyHiddenAndOrder(grid, 'project-card', slugFromGridCard);
+        }
+
+        const archive = document.querySelector('.projects-archive-list');
+        if (archive) {
+            archive.querySelectorAll('[data-ri88-custom-project]').forEach((el) => el.remove());
+            customList.forEach((item, idx) => {
+                const row = buildCustomArchiveRow(item, idx);
+                if (row) archive.appendChild(row);
+            });
+            applyHiddenAndOrder(archive, 'project-archive-item', slugFromArchiveRow);
+        }
+    }
+}
+
+window.__applyRi88PortfolioOverride = applyRi88PortfolioOverride;
+
 

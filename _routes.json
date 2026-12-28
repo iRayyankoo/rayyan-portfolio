@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "include": [
+    "/",
+    "/index.html",
+    "/about",
+    "/about.html",
+    "/experience",
+    "/experience.html",
+    "/projects",
+    "/projects.html",
+    "/projects/*",
+    "/api/portfolio-config.json",
+    "/api/ri88-health"
+  ],
+  "exclude": []
+}
